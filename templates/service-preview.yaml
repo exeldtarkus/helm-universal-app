@@ -1,0 +1,18 @@
+{{- if and .Values.argoRollouts.blueGreenEnable .Values.argoRollouts.previewService }}
+{{- /* Service ke versi baru (preview) sebelum traffic dipindah; selector diisi hash oleh Argo. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "universal-app.fullname" . }}-preview
+  labels:
+    {{- include "universal-app.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.targetPort }}
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "universal-app.selectorLabels" . | nindent 4 }}
+{{- end }}

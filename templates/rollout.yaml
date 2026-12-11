@@ -1,0 +1,36 @@
+{{- if .Values.argoRollouts.blueGreenEnable }}
+{{- /*
+  Argo Rollouts blue/green (butuh controller + CRD Argo Rollouts di cluster).
+  Versi baru naik di samping versi lama; selector Service aktif dipindah oleh controller
+  begitu versi baru Ready, lalu versi lama di-scale ke 0 setelah scaleDownDelaySeconds.
+*/}}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "universal-app.fullname" . }}
+  labels:
+    {{- include "universal-app.labels" . | nindent 4 }}
+
+spec:
+  replicas: {{ .Values.replicaCount }}
+
+  {{- with .Values.minReadySeconds }}
+  minReadySeconds: {{ . }}
+  {{- end }}
+
+  selector:
+    matchLabels:
+      {{- include "universal-app.selectorLabels" . | nindent 6 }}
+
+  template:
+    {{- include "universal-app.podTemplate" . | nindent 4 }}
+
+  strategy:
+    blueGreen:
+      activeService: {{ include "universal-app.fullname" . }}
+      {{- if .Values.argoRollouts.previewService }}
+      previewService: {{ include "universal-app.fullname" . }}-preview
+      {{- end }}
+      autoPromotionEnabled: {{ .Values.argoRollouts.autoPromotion }}
+      scaleDownDelaySeconds: {{ .Values.argoRollouts.scaleDownDelaySeconds }}
+{{- end }}

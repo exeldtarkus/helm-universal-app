@@ -7,6 +7,17 @@ strategy:
     maxSurge: 1
     maxUnavailable: 0
 
+# Argo Rollouts (butuh controller + CRD Argo Rollouts di cluster).
+# blueGreenEnable false = Deployment biasa (perilaku lama, tidak berubah).
+argoRollouts:
+  blueGreenEnable: false
+  autoPromotion: true          # pindah traffic otomatis begitu versi baru Ready (+ minReadySeconds)
+  scaleDownDelaySeconds: 1800  # pod versi lama tetap hidup (tanpa traffic) selama N detik, untuk rollback instan
+  previewService: false        # Service <fullname>-preview ke versi baru sebelum dipromote
+  # Migrasi dari Deployment: true = Deployment lama tetap dirender (tetap melayani) sampai
+  # Rollout Ready dan mengambil alih selector Service. Deploy berikutnya set false -> Deployment dihapus.
+  keepDeployment: false
+
 # Opsional: pod baru harus Ready terus-menerus selama N detik sebelum pod lama dimatikan.
 # minReadySeconds: 60
 
