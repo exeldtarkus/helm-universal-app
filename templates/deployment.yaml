@@ -8,6 +8,15 @@ metadata:
 spec:
   replicas: {{ .Values.replicaCount }}
 
+  {{- with .Values.minReadySeconds }}
+  minReadySeconds: {{ . }}
+  {{- end }}
+
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+
   selector:
     matchLabels:
       {{- include "universal-app.selectorLabels" . | nindent 6 }}
@@ -18,6 +27,10 @@ spec:
         {{- include "universal-app.selectorLabels" . | nindent 8 }}
 
     spec:
+
+      {{- with .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ . }}
+      {{- end }}
 
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -42,19 +55,37 @@ spec:
           {{- end }}
 
           {{- if .Values.healthcheck.enabled }}
+          {{- with .Values.healthcheck.startupFailureThreshold }}
+          # liveness/readiness baru jalan setelah startupProbe lolos (boot lambat tidak di-restart)
+          startupProbe:
+            httpGet:
+              path: {{ $.Values.healthcheck.path }}
+              port: {{ $.Values.service.targetPort }}
+            initialDelaySeconds: {{ $.Values.healthcheck.initialDelaySeconds }}
+            periodSeconds: {{ $.Values.healthcheck.periodSeconds }}
+            timeoutSeconds: {{ $.Values.healthcheck.timeoutSeconds | default 1 }}
+            failureThreshold: {{ . }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.healthcheck.path }}
               port: {{ .Values.service.targetPort }}
             initialDelaySeconds: {{ .Values.healthcheck.initialDelaySeconds }}
             periodSeconds: {{ .Values.healthcheck.periodSeconds }}
+            timeoutSeconds: {{ .Values.healthcheck.timeoutSeconds | default 1 }}
 
           readinessProbe:
             httpGet:
-              path: {{ .Values.healthcheck.path }}
+              path: {{ .Values.healthcheck.readinessPath | default .Values.healthcheck.path }}
               port: {{ .Values.service.targetPort }}
             initialDelaySeconds: {{ .Values.healthcheck.initialDelaySeconds }}
             periodSeconds: {{ .Values.healthcheck.periodSeconds }}
+            timeoutSeconds: {{ .Values.healthcheck.timeoutSeconds | default 1 }}
+          {{- end }}
+
+          {{- with .Values.lifecycle }}
+          lifecycle:
+            {{- toYaml . | nindent 12 }}
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

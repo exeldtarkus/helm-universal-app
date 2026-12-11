@@ -1,5 +1,23 @@
 replicaCount: 1
 
+# Zero downtime: pod baru harus Ready dulu sebelum pod lama dimatikan.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# Opsional: pod baru harus Ready terus-menerus selama N detik sebelum pod lama dimatikan.
+# minReadySeconds: 60
+
+# Opsional per app: waktu tunggu graceful shutdown + preStop (beri waktu endpoint dilepas
+# dari Service sebelum SIGTERM). Image harus punya `sh`/`sleep` bila pakai exec.
+# terminationGracePeriodSeconds: 45
+# lifecycle:
+#   preStop:
+#     exec:
+#       command: ["sh", "-c", "sleep 10"]
+
 image:
   repository: company-repo/company-apps
   pullPolicy: Always
@@ -80,6 +98,9 @@ autoscaling:
 healthcheck:
   enabled: true
   path: /health
+  # readinessPath: /actuator/health/readiness   # kosong = pakai path
+  # timeoutSeconds: 3                # default 1 (default Kubernetes)
+  # startupFailureThreshold: 30       # aktifkan startupProbe: boot maks initialDelay + 30 x periodSeconds
   initialDelaySeconds: 10
   periodSeconds: 10
 
