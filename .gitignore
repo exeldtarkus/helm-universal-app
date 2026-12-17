@@ -4,3 +4,4 @@
 /nodejs
 *.md
 /examples
+/deployment/nexus/hosts.json
