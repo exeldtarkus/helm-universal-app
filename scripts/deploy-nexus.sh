@@ -55,43 +55,62 @@ fi
 
 echo "[OK] settings.xml ready"
 
-# Extract Nexus URL
-NEXUS_URL=$(grep -A 5 "<id>nexus</id>" "$M2_PATH" | grep "<url>" | sed 's/.*<url>\(.*\)<\/url>.*/\1/' | xargs)
+# Ambil field <username>/<password>/<url> dari blok <id>$1</id> di settings.xml
+xml_field() {
+    grep -A 5 "<id>$1</id>" "$M2_PATH" | grep "<$2>" | head -n 1 | sed "s/.*<$2>\(.*\)<\/$2>.*/\1/" | xargs
+}
 
-if [ -z "$NEXUS_URL" ]; then
-    echo "[ERROR] Nexus URL not found!"
-    exit 1
-fi
+# URL lama diambil dari mirror <id>nexus</id> (hanya scheme://host:port)
+OLD_NEXUS_URL=$(xml_field nexus url | sed -E 's#^(https?://[^/]+).*#\1#')
 
-# Extract Credentials
-NEXUS_USER=$(grep -A 5 "<id>nexus</id>" "$M2_PATH" | grep "<username>" | sed 's/.*<username>\(.*\)<\/username>.*/\1/' | xargs)
-NEXUS_PASS=$(grep -A 5 "<id>nexus</id>" "$M2_PATH" | grep "<password>" | sed 's/.*<password>\(.*\)<\/password>.*/\1/' | xargs)
+# Target upload: "<server-id settings.xml>|<base url>|<nama repo helm>"
+TARGETS=(
+    "nexus|$OLD_NEXUS_URL|helm-repositories"
+    "nexus-bcalife|${BCALIFE_NEXUS_URL:-http://10.3.1.67:8081}|${BCALIFE_HELM_REPO:-helm-repositories}"
+)
 
-if [ -z "$NEXUS_USER" ]; then
-    echo "[ERROR] Nexus credentials not found!"
-    exit 1
-fi
+echo ""
+echo "Pilih target Nexus:"
+for i in "${!TARGETS[@]}"; do
+    IFS='|' read -r T_ID T_URL T_REPO <<< "${TARGETS[$i]}"
+    echo "$((i + 1))) $T_ID  ->  $T_URL/repository/$T_REPO/"
+done
+echo "a) Semua target"
+read -p "Select target [1-${#TARGETS[@]}/a] (Default: 1): " TARGET_OPTION
+TARGET_OPTION=${TARGET_OPTION:-1}
 
-echo "[OK] Nexus credentials loaded"
-
-# Parse Host & Port
-if [[ $NEXUS_URL =~ http?://([^:/]+):?([0-9]*) ]]; then
-
-    NEXUS_HOST=${BASH_REMATCH[1]}
-
-    if [ -n "${BASH_REMATCH[2]}" ]; then
-        NEXUS_PORT=${BASH_REMATCH[2]}
-    else
-        NEXUS_PORT=80
-    fi
-
+if [ "$TARGET_OPTION" = "a" ]; then
+    SELECTED=("${TARGETS[@]}")
+elif [[ $TARGET_OPTION =~ ^[0-9]+$ ]] && [ "$TARGET_OPTION" -ge 1 ] && [ "$TARGET_OPTION" -le "${#TARGETS[@]}" ]; then
+    SELECTED=("${TARGETS[$((TARGET_OPTION - 1))]}")
 else
-    echo "[ERROR] Unable to parse Nexus URL"
+    echo "[ERROR] Invalid target"
     exit 1
 fi
 
-echo "[OK] Nexus Host: $NEXUS_HOST"
-echo "[OK] Nexus Port: $NEXUS_PORT"
+# Validasi URL + kredensial semua target SEBELUM Chart.yaml diubah
+declare -A T_USER T_PASS
+for T in "${SELECTED[@]}"; do
+    IFS='|' read -r T_ID T_URL T_REPO <<< "$T"
+    if [[ ! $T_URL =~ ^https?://[^/]+$ ]]; then
+        echo "[ERROR] Nexus URL untuk '$T_ID' tidak valid: '$T_URL'"
+        exit 1
+    fi
+    T_USER[$T_ID]=$(xml_field "$T_ID" username)
+    T_PASS[$T_ID]=$(xml_field "$T_ID" password)
+    if [ -z "${T_USER[$T_ID]}" ]; then
+        echo "[INFO] <server><id>$T_ID</id> tidak ada di settings.xml"
+        read -p "Username $T_ID: " "T_USER[$T_ID]"
+        read -s -p "Password $T_ID: " "T_PASS[$T_ID]"; echo ""
+    fi
+    # Cek login + repo ada (200) sebelum lanjut
+    CODE=$(curl -sk -o /dev/null -w "%{http_code}" -u "${T_USER[$T_ID]}:${T_PASS[$T_ID]}" "$T_URL/service/rest/v1/repositories/helm/hosted/$T_REPO")
+    if [ "$CODE" != "200" ]; then
+        echo "[ERROR] $T_ID: cek repo '$T_REPO' gagal (HTTP $CODE). 401 = user/password salah, 404 = repo belum dibuat"
+        exit 1
+    fi
+    echo "[OK] $T_ID: $T_URL/repository/$T_REPO/"
+done
 
 # ------------------------------------------------------------------
 # STEP 2 - Read Chart.yaml
@@ -199,13 +218,18 @@ echo "     $PACKAGE_NAME"
 echo ""
 echo "[6/6] Uploading chart to Nexus..."
 
-UPLOAD_URL="http://$NEXUS_HOST:$NEXUS_PORT/repository/helm-repositories/"
-
-curl -u "$NEXUS_USER:$NEXUS_PASS" \
-     --upload-file "$BUILD_DIR/$PACKAGE_NAME" \
-     "$UPLOAD_URL"
-
-echo "[OK] Upload successful"
+UPLOAD_URLS=""
+for T in "${SELECTED[@]}"; do
+    IFS='|' read -r T_ID T_URL T_REPO <<< "$T"
+    UPLOAD_URL="$T_URL/repository/$T_REPO/"
+    echo "[INFO] Upload ke $T_ID ($UPLOAD_URL)"
+    # --fail: HTTP >= 400 (401, 400 versi sudah ada, dll) menghentikan script sebelum git commit
+    curl -sk --fail-with-body -u "${T_USER[$T_ID]}:${T_PASS[$T_ID]}" \
+         --upload-file "$BUILD_DIR/$PACKAGE_NAME" \
+         "$UPLOAD_URL"
+    echo "[OK] Upload ke $T_ID successful"
+    UPLOAD_URLS="$UPLOAD_URLS $UPLOAD_URL"
+done
 
 # ------------------------------------------------------------------
 # STEP 7 - Git Commit & Push
@@ -244,6 +268,6 @@ echo ""
 echo "Chart        : $CHART_NAME"
 echo "Version      : $NEW_VERSION"
 echo "Package File : $BUILD_DIR/$PACKAGE_NAME"
-echo "Repository   : $UPLOAD_URL"
+echo "Repository   :$UPLOAD_URLS"
 echo "===================================================="
 echo ""
