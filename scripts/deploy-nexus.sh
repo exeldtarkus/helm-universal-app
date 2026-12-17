@@ -147,9 +147,10 @@ echo "------------------------------------"
 echo "1) MAJOR  (X.0.0)"
 echo "2) MINOR  (X.Y.0)"
 echo "3) PATCH  (X.Y.Z)"
+echo "4) CURRENT ($CURRENT_VERSION) - deploy ulang versi sekarang tanpa bump, mis. baru ter-upload di salah satu Nexus"
 echo ""
 
-read -p "Select option [1-3] (Default: 3): " VERSION_OPTION
+read -p "Select option [1-4] (Default: 3): " VERSION_OPTION
 VERSION_OPTION=${VERSION_OPTION:-3}
 
 IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT_VERSION"
@@ -174,6 +175,10 @@ case $VERSION_OPTION in
     INCREMENT_TYPE="PATCH"
     ;;
 
+4)
+    INCREMENT_TYPE="CURRENT"
+    ;;
+
 *)
     echo "[ERROR] Invalid option"
     exit 1
@@ -192,9 +197,12 @@ echo "[OK] New Version    : $NEW_VERSION"
 echo ""
 echo "[4/6] Updating Chart.yaml..."
 
-sed -i "s/version: $CURRENT_VERSION/version: $NEW_VERSION/" "$CHART_FILE"
-
-echo "[OK] Chart.yaml updated"
+if [ "$INCREMENT_TYPE" = "CURRENT" ]; then
+    echo "[SKIP] Versi tidak diubah"
+else
+    sed -i "s/version: $CURRENT_VERSION/version: $NEW_VERSION/" "$CHART_FILE"
+    echo "[OK] Chart.yaml updated"
+fi
 
 # ------------------------------------------------------------------
 # STEP 5 - Helm Package
@@ -203,10 +211,20 @@ echo "[OK] Chart.yaml updated"
 echo ""
 echo "[5/6] Packaging Helm chart..."
 
-PACKAGE_OUTPUT=$(helm package "$ROOT_DIR" --destination "$BUILD_DIR")
+EXISTING_PACKAGE="$BUILD_DIR/$CHART_NAME-$NEW_VERSION.tgz"
 
-PACKAGE_FILE=$(echo "$PACKAGE_OUTPUT" | awk '{print $NF}')
-PACKAGE_NAME=$(basename "$PACKAGE_FILE")
+# Mode CURRENT: pakai .tgz yang dulu sudah di-upload supaya isi chart di semua Nexus sama persis
+if [ "$INCREMENT_TYPE" = "CURRENT" ] && [ -f "$EXISTING_PACKAGE" ]; then
+    PACKAGE_NAME=$(basename "$EXISTING_PACKAGE")
+    echo "[INFO] Pakai package yang sudah ada (tidak di-package ulang)"
+else
+    if [ "$INCREMENT_TYPE" = "CURRENT" ]; then
+        echo "[WARN] $EXISTING_PACKAGE tidak ada, package ulang dari source sekarang (isi bisa beda dari yang sudah di-upload)"
+    fi
+    PACKAGE_OUTPUT=$(helm package "$ROOT_DIR" --destination "$BUILD_DIR")
+    PACKAGE_FILE=$(echo "$PACKAGE_OUTPUT" | awk '{print $NF}')
+    PACKAGE_NAME=$(basename "$PACKAGE_FILE")
+fi
 
 echo "[OK] Package created:"
 echo "     $PACKAGE_NAME"
@@ -224,9 +242,17 @@ for T in "${SELECTED[@]}"; do
     UPLOAD_URL="$T_URL/repository/$T_REPO/"
     echo "[INFO] Upload ke $T_ID ($UPLOAD_URL)"
     # --fail: HTTP >= 400 (401, 400 versi sudah ada, dll) menghentikan script sebelum git commit
-    curl -sk --fail-with-body -u "${T_USER[$T_ID]}:${T_PASS[$T_ID]}" \
+    if ! curl -sk --fail-with-body -u "${T_USER[$T_ID]}:${T_PASS[$T_ID]}" \
          --upload-file "$BUILD_DIR/$PACKAGE_NAME" \
-         "$UPLOAD_URL"
+         "$UPLOAD_URL"; then
+        # Mode CURRENT: target yang sudah punya versi ini (400) dilewati, target lain tetap di-upload
+        if [ "$INCREMENT_TYPE" = "CURRENT" ]; then
+            echo "[WARN] Upload ke $T_ID gagal (versi $NEW_VERSION kemungkinan sudah ada), lanjut target berikutnya"
+            continue
+        fi
+        echo "[ERROR] Upload ke $T_ID gagal"
+        exit 1
+    fi
     echo "[OK] Upload ke $T_ID successful"
     UPLOAD_URLS="$UPLOAD_URLS $UPLOAD_URL"
 done
@@ -241,7 +267,9 @@ echo "[7/7] Updating Git repository..."
 cd "$ROOT_DIR"
 
 # Check if git repo exists
-if [ ! -d ".git" ]; then
+if [ "$INCREMENT_TYPE" = "CURRENT" ]; then
+    echo "[SKIP] Versi tidak berubah, tidak ada yang di-commit"
+elif [ ! -d ".git" ]; then
     echo "[WARN] Not a git repository. Skipping git commit."
 else
 
