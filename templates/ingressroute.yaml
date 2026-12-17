@@ -1,0 +1,68 @@
+{{- if and .Values.ingress.enabled .Values.ingress.traefikStrategy }}
+{{- /*
+  IngressRoute Traefik (CRD traefik.io/v1alpha1), pengganti Ingress bila
+  `ingress.traefikStrategy` diisi. Provider Ingress Traefik tidak punya anotasi
+  untuk strategi load balancing; strategi hanya bisa lewat CRD.
+  Meniru perilaku Ingress Traefik: router tanpa TLS (<fullname>) + router TLS
+  (<fullname>-tls) bila tls.enabled, middleware & entryPoints diambil dari
+  anotasi router.* di `ingress.annotations`, sticky dari anotasi Service.
+*/}}
+{{- if eq .Values.routing.mode "path" }}
+{{- fail "routing.mode \"path\" dihapus sejak chart v5.0.0. Pakai routing.mode \"subdomain\"." }}
+{{- end }}
+{{- $strategy := toString .Values.ingress.traefikStrategy }}
+{{- if not (has $strategy (list "wrr" "p2c" "hrw" "leasttime")) }}
+{{- fail (printf "ingress.traefikStrategy %q tidak valid: isi wrr, p2c, hrw atau leasttime (kosong = pakai Ingress biasa)" $strategy) }}
+{{- end }}
+{{- $ann := .Values.ingress.annotations | default dict }}
+{{- $svcAnn := include "universal-app.serviceAnnotations" . | fromYaml }}
+{{- $p := "traefik.ingress.kubernetes.io/service.sticky.cookie" }}
+{{- $cookie := dict }}
+{{- if eq (index $svcAnn $p | default "" | toString) "true" }}
+{{- range $key, $field := dict "name" "name" "path" "path" "domain" "domain" "samesite" "sameSite" }}
+{{- with index $svcAnn (printf "%s.%s" $p $key) }}{{ $_ := set $cookie $field (toString .) }}{{ end }}
+{{- end }}
+{{- with index $svcAnn (printf "%s.maxage" $p) }}{{ $_ := set $cookie "maxAge" (int .) }}{{ end }}
+{{- range $key, $field := dict "secure" "secure" "httponly" "httpOnly" }}
+{{- with index $svcAnn (printf "%s.%s" $p $key) }}{{ $_ := set $cookie $field (eq (toString .) "true") }}{{ end }}
+{{- end }}
+{{- end }}
+{{- $entryPoints := list }}
+{{- with index $ann "traefik.ingress.kubernetes.io/router.entrypoints" }}
+{{- range splitList "," (toString .) }}{{ with trim . }}{{ $entryPoints = append $entryPoints . }}{{ end }}{{ end }}
+{{- end }}
+{{- $middlewares := list }}
+{{- with index $ann "traefik.ingress.kubernetes.io/router.middlewares" }}
+{{- /* Nama ber-@provider (mis. default-error-page@kubernetescrd) dipakai apa adanya oleh Traefik, namespace diabaikan. */}}
+{{- range splitList "," (toString .) }}{{ with trim . }}{{ $middlewares = append $middlewares (dict "name" .) }}{{ end }}{{ end }}
+{{- end }}
+{{- $service := dict "name" (include "universal-app.fullname" .) "port" (int .Values.service.port) "strategy" $strategy }}
+{{- with $cookie }}{{ $_ := set $service "sticky" (dict "cookie" .) }}{{ end }}
+{{- if eq (index $svcAnn "traefik.ingress.kubernetes.io/service.nativelb" | default "" | toString) "true" }}
+{{- fail "service.annotations nativelb=true membuat Traefik lewat ClusterIP (kube-proxy), jadi ingress.traefikStrategy tidak berlaku. Hapus salah satunya." }}
+{{- end }}
+{{- $route := dict "match" (printf "Host(`%s.%s`)" .Release.Name .Values.routing.domain) "kind" "Rule" "services" (list $service) }}
+{{- with $middlewares }}{{ $_ := set $route "middlewares" . }}{{ end }}
+{{- $variants := list "" }}
+{{- if .Values.tls.enabled }}{{ $variants = append $variants "-tls" }}{{ end }}
+{{- range $variants }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "universal-app.fullname" $ }}{{ . }}
+  labels:
+    {{- include "universal-app.labels" $ | nindent 4 }}
+spec:
+  {{- with $entryPoints }}
+  entryPoints:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  routes:
+    {{- toYaml (list $route) | nindent 4 }}
+  {{- if eq . "-tls" }}
+  tls:
+    secretName: {{ $.Values.tls.secretName }}
+  {{- end }}
+{{- end }}
+{{- end }}

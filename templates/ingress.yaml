@@ -1,4 +1,5 @@
-{{- if .Values.ingress.enabled }}
+{{- /* ingress.traefikStrategy terisi -> diganti IngressRoute (ingressroute.yaml). */}}
+{{- if and .Values.ingress.enabled (not .Values.ingress.traefikStrategy) }}
 {{- if eq .Values.routing.mode "path" }}
 {{- fail "routing.mode \"path\" dihapus sejak chart v5.0.0: path regex /<release>(/|$)(.*) + rewrite-target itu khas ingress-nginx dan tidak jalan di Traefik. Pakai routing.mode \"subdomain\"." }}
 {{- end }}

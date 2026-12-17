@@ -100,6 +100,17 @@ ingress:
   # Kalau anotasi custom-http-errors sudah ada di `annotations`, yang itu dipakai.
   customHttpErrors: "503"
 
+  # Strategi load balancing Traefik antar pod: wrr | p2c | hrw | leasttime.
+  # Kosong (default) = Ingress biasa seperti sebelumnya (Traefik pakai wrr).
+  # Diisi = Ingress diganti IngressRoute (CRD traefik.io, butuh Traefik v3.x
+  # yang CRD-nya menerima nilai ini). Host, TLS, sticky, anotasi
+  # router.middlewares dan router.entrypoints diterjemahkan otomatis;
+  # anotasi nginx dan customHttpErrors tidak berlaku di mode ini.
+  #   p2c       -> 2 pod acak, pilih yang koneksi aktifnya lebih sedikit
+  #   hrw       -> hash IP klien (di belakang proxy/SNAT semua klien bisa ke 1 pod)
+  #   leasttime -> waktu respons tercepat + koneksi aktif paling sedikit
+  traefikStrategy: ""
+
 autoscaling:
   enabled: true
   minReplicas: 1
