@@ -33,8 +33,23 @@
 {{- end }}
 {{- $middlewares := list }}
 {{- with index $ann "traefik.ingress.kubernetes.io/router.middlewares" }}
-{{- /* Nama ber-@provider (mis. default-error-page@kubernetescrd) dipakai apa adanya oleh Traefik, namespace diabaikan. */}}
-{{- range splitList "," (toString .) }}{{ with trim . }}{{ $middlewares = append $middlewares (dict "name" .) }}{{ end }}{{ end }}
+{{- /*
+  Format anotasi Ingress <ns>-<nama>@kubernetescrd ditolak IngressRoute bila
+  allowCrossNamespace=false (default Traefik), route-nya hilang -> 404. Middleware
+  di namespace release diubah jadi nama polos; namespace lain gagal di render.
+*/}}
+{{- $nsPrefix := printf "%s-" $.Release.Namespace }}
+{{- range splitList "," (toString .) }}{{ with trim . }}
+{{- $mw := . }}
+{{- if hasSuffix "@kubernetescrd" $mw }}
+{{- $mw = trimSuffix "@kubernetescrd" $mw }}
+{{- if not (hasPrefix $nsPrefix $mw) }}
+{{- fail (printf "router.middlewares %q: IngressRoute hanya bisa memakai middleware di namespace release (%s)" . $.Release.Namespace) }}
+{{- end }}
+{{- $mw = trimPrefix $nsPrefix $mw }}
+{{- end }}
+{{- $middlewares = append $middlewares (dict "name" $mw) }}
+{{- end }}{{ end }}
 {{- end }}
 {{- $service := dict "name" (include "universal-app.fullname" .) "port" (int .Values.service.port) "strategy" $strategy }}
 {{- with $cookie }}{{ $_ := set $service "sticky" (dict "cookie" .) }}{{ end }}
